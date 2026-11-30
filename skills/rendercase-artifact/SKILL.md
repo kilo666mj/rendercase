@@ -10,6 +10,11 @@ is the durable host and version store; local HTML generation is the authoring
 step. Do not start a separate artifact-review or hosting workflow unless the
 user explicitly asks.
 
+For notes that people must see and edit while they are being written, such as
+meeting notes, do not publish a bundle. Read
+[references/live-notes.md](references/live-notes.md) and use the
+`rendercase_live_*` tools.
+
 ## Workflow
 
 1. Identify whether this is a new artifact or a new immutable version of an

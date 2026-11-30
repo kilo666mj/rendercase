@@ -114,3 +114,24 @@ Do not delete object files to repair metadata, and do not edit authorization
 rows while traffic is active. Preserve PostgreSQL and artifact storage
 together, take a fresh backup, and follow the matched restore procedure in
 [Operations and recovery](operations.md).
+
+## Live doc shows "Reconnecting" or edits do not appear for others
+
+The editor keeps a Server-Sent Events stream open to
+`/api/v1/live/{artifact}/events` on the management hostname. If the status
+stays on "Reconnecting":
+
+- Check that the reverse proxy does not buffer that response and does not cut
+  it off early. For nginx, set `proxy_buffering off` and a `proxy_read_timeout`
+  above 15 seconds for the location; the server sends `X-Accel-Buffering: no`
+  and an event at least every 15 seconds.
+- A `429` on the stream means the user already has five tabs open on that doc,
+  or the doc has 100 readers on that replica.
+
+If edits save but other people do not see them, the replica serving those
+people has lost its `LISTEN` connection to PostgreSQL. It logs
+`live doc listener stopped; reconnecting` and retries on its own; readers are
+told to reload their copy once it is back. A connection pooler in transaction
+mode between Rendercase and PostgreSQL does not pass notifications, so the
+application must reach PostgreSQL directly or through a session-mode pool.
+

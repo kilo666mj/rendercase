@@ -65,7 +65,8 @@ func main() {
 		os.Exit(1)
 	}
 	go application.RunMaintenance(ctx)
-	httpServer := &http.Server{Addr: cfg.ListenAddr, Handler: application.Handler(), ReadTimeout: 5 * time.Minute, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
+	go application.RunLive(ctx)
+	httpServer := newHTTPServer(cfg.ListenAddr, application.Handler())
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -77,4 +78,10 @@ func main() {
 		logger.Error("HTTP server stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+// newHTTPServer deliberately sets no WriteTimeout: live doc event streams and
+// large artifact downloads stay open far longer than any fixed limit.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: handler, ReadTimeout: 5 * time.Minute, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
 }

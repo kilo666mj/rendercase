@@ -29,8 +29,8 @@ const MaxBrandingThemes = 50
 type DB struct{ Pool *pgxpool.Pool }
 
 type CleanupResult struct {
-	UploadIDs                                            []string
-	Sessions, ShareSessions, OIDCStates, Uploads, Audits int64
+	UploadIDs                                                     []string
+	Sessions, ShareSessions, OIDCStates, Uploads, Audits, LiveOps int64
 }
 
 type User struct {
@@ -184,6 +184,8 @@ type Artifact struct {
 	LatestVersion                        int
 	CreatedAt, UpdatedAt                 time.Time
 	Role                                 string
+	// Live is "live" or "finished" when the artifact's content is a live doc.
+	Live string
 }
 
 type AdminArtifact struct {
@@ -308,6 +310,9 @@ func (d *DB) CleanupExpired(ctx context.Context, auditBefore time.Time) (_ Clean
 	if out.Audits, err = deleteRows(`DELETE FROM audit_events WHERE created_at<$1`, auditBefore); err != nil {
 		return CleanupResult{}, true, err
 	}
+	if out.LiveOps, err = deleteRows(`DELETE FROM live_ops WHERE created_at<now()-$1*interval '1 second'`, LiveOpRetention.Seconds()); err != nil {
+		return CleanupResult{}, true, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return CleanupResult{}, true, err
 	}
@@ -389,8 +394,8 @@ func (d *DB) ConsumeOIDCState(ctx context.Context, hash []byte) (verifier, nonce
 
 func (d *DB) ListArtifacts(ctx context.Context, userID string) ([]Artifact, error) {
 	rows, err := d.Pool.Query(ctx, `SELECT a.id,a.owner_id,a.slug,a.title,a.visibility,a.latest_version,a.created_at,a.updated_at,
-		CASE WHEN a.owner_id=$1 THEN 'owner' ELSE COALESCE(g.role,'viewer') END
-		FROM artifacts a LEFT JOIN artifact_grants g ON g.artifact_id=a.id AND g.user_id=$1
+		CASE WHEN a.owner_id=$1 THEN 'owner' ELSE COALESCE(g.role,'viewer') END,COALESCE(ld.state,'')
+		FROM artifacts a LEFT JOIN artifact_grants g ON g.artifact_id=a.id AND g.user_id=$1 LEFT JOIN live_docs ld ON ld.artifact_id=a.id
 		WHERE a.deleted_at IS NULL AND (a.owner_id=$1 OR g.user_id IS NOT NULL OR (a.visibility='authenticated' AND NOT EXISTS (SELECT 1 FROM users su WHERE su.id=$1 AND su.is_service))) ORDER BY a.updated_at DESC`, userID)
 	if err != nil {
 		return nil, err
@@ -399,7 +404,7 @@ func (d *DB) ListArtifacts(ctx context.Context, userID string) ([]Artifact, erro
 	var out []Artifact
 	for rows.Next() {
 		var a Artifact
-		if err := rows.Scan(&a.ID, &a.OwnerID, &a.Slug, &a.Title, &a.Visibility, &a.LatestVersion, &a.CreatedAt, &a.UpdatedAt, &a.Role); err != nil {
+		if err := rows.Scan(&a.ID, &a.OwnerID, &a.Slug, &a.Title, &a.Visibility, &a.LatestVersion, &a.CreatedAt, &a.UpdatedAt, &a.Role, &a.Live); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -410,10 +415,10 @@ func (d *DB) ListArtifacts(ctx context.Context, userID string) ([]Artifact, erro
 func (d *DB) ArtifactForUser(ctx context.Context, artifactID, userID string) (Artifact, error) {
 	var a Artifact
 	err := d.Pool.QueryRow(ctx, `SELECT a.id,a.owner_id,a.slug,a.title,a.visibility,a.latest_version,a.created_at,a.updated_at,
-		CASE WHEN a.owner_id=$2 THEN 'owner' ELSE COALESCE(g.role,'viewer') END FROM artifacts a
-		LEFT JOIN artifact_grants g ON g.artifact_id=a.id AND g.user_id=$2
+		CASE WHEN a.owner_id=$2 THEN 'owner' ELSE COALESCE(g.role,'viewer') END,COALESCE(ld.state,'') FROM artifacts a
+		LEFT JOIN artifact_grants g ON g.artifact_id=a.id AND g.user_id=$2 LEFT JOIN live_docs ld ON ld.artifact_id=a.id
 		WHERE a.id=$1 AND a.deleted_at IS NULL AND (a.owner_id=$2 OR g.user_id IS NOT NULL OR (a.visibility='authenticated' AND NOT EXISTS (SELECT 1 FROM users su WHERE su.id=$2 AND su.is_service)))`, artifactID, userID).
-		Scan(&a.ID, &a.OwnerID, &a.Slug, &a.Title, &a.Visibility, &a.LatestVersion, &a.CreatedAt, &a.UpdatedAt, &a.Role)
+		Scan(&a.ID, &a.OwnerID, &a.Slug, &a.Title, &a.Visibility, &a.LatestVersion, &a.CreatedAt, &a.UpdatedAt, &a.Role, &a.Live)
 	return a, translate(err)
 }
 
@@ -434,7 +439,7 @@ func (d *DB) SetArtifactVisibility(ctx context.Context, artifactID, userID, visi
 
 func (d *DB) ListAdminArtifacts(ctx context.Context) ([]AdminArtifact, error) {
 	rows, err := d.Pool.Query(ctx, `SELECT a.id,a.owner_id,a.slug,a.title,a.visibility,a.latest_version,a.created_at,a.updated_at,
-		u.email,u.display_name FROM artifacts a JOIN users u ON u.id=a.owner_id
+		u.email,u.display_name,COALESCE(ld.state,'') FROM artifacts a JOIN users u ON u.id=a.owner_id LEFT JOIN live_docs ld ON ld.artifact_id=a.id
 		WHERE a.deleted_at IS NULL ORDER BY a.updated_at DESC`)
 	if err != nil {
 		return nil, err
@@ -444,7 +449,7 @@ func (d *DB) ListAdminArtifacts(ctx context.Context) ([]AdminArtifact, error) {
 	byID := make(map[string]int)
 	for rows.Next() {
 		var a AdminArtifact
-		if err := rows.Scan(&a.ID, &a.OwnerID, &a.Slug, &a.Title, &a.Visibility, &a.LatestVersion, &a.CreatedAt, &a.UpdatedAt, &a.OwnerEmail, &a.OwnerDisplayName); err != nil {
+		if err := rows.Scan(&a.ID, &a.OwnerID, &a.Slug, &a.Title, &a.Visibility, &a.LatestVersion, &a.CreatedAt, &a.UpdatedAt, &a.OwnerEmail, &a.OwnerDisplayName, &a.Live); err != nil {
 			return nil, err
 		}
 		a.Role = "admin"
@@ -552,6 +557,13 @@ type CommitInput struct {
 	Manifest                                                                   json.RawMessage
 	ByteSize                                                                   int64
 	FileCount                                                                  int
+	// LiveSnapshot commits a rendered live doc. The caller has already checked
+	// that UserID may snapshot it, so the owner check does not apply.
+	// LiveSnapshotSeq is the doc sequence the bundle was rendered from, and
+	// LiveFinish also finishes the doc, which requires that it has not changed.
+	LiveSnapshot    bool
+	LiveSnapshotSeq int64
+	LiveFinish      bool
 }
 
 func (d *DB) CommitVersion(ctx context.Context, in CommitInput) (_ Artifact, _ Version, err error) {
@@ -567,12 +579,32 @@ func (d *DB) CommitVersion(ctx context.Context, in CommitInput) (_ Artifact, _ V
 	} else {
 		var owner string
 		err = tx.QueryRow(ctx, `SELECT owner_id FROM artifacts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, artifactID).Scan(&owner)
-		if err == nil && owner != in.UserID {
+		if err == nil && owner != in.UserID && !in.LiveSnapshot {
 			err = errors.New("only the owner may publish versions")
 		}
 	}
 	if err != nil {
 		return Artifact{}, Version{}, translate(err)
+	}
+	if in.ArtifactID != "" {
+		var liveSeq *int64
+		var seq int64
+		switch scanErr := tx.QueryRow(ctx, `SELECT seq FROM live_docs WHERE artifact_id=$1 FOR UPDATE`, artifactID).Scan(&seq); {
+		case scanErr == nil:
+			liveSeq = &seq
+		case !errors.Is(scanErr, pgx.ErrNoRows):
+			return Artifact{}, Version{}, scanErr
+		}
+		switch {
+		case liveSeq == nil && in.LiveSnapshot:
+			return Artifact{}, Version{}, ErrNotFound
+		case liveSeq != nil && !in.LiveSnapshot:
+			return Artifact{}, Version{}, ErrLiveDocArtifact
+		case liveSeq != nil && in.LiveFinish && *liveSeq != in.LiveSnapshotSeq:
+			return Artifact{}, Version{}, ErrLiveDocChanged
+		}
+	} else if in.LiveSnapshot {
+		return Artifact{}, Version{}, ErrNotFound
 	}
 	if in.ViewerSubject != "" {
 		viewerID, lookupErr := publisherViewerID(ctx, tx, in.ViewerSubject)
@@ -599,6 +631,25 @@ func (d *DB) CommitVersion(ctx context.Context, in CommitInput) (_ Artifact, _ V
 	ct, err := tx.Exec(ctx, `UPDATE upload_sessions SET artifact_id=$2,committed_at=now(),committed_version=$4 WHERE id=$1 AND created_by=$3 AND committed_at IS NULL`, in.UploadID, artifactID, in.UserID, next)
 	if err != nil || ct.RowsAffected() != 1 {
 		return Artifact{}, Version{}, errors.New("upload cannot be committed")
+	}
+	if in.LiveSnapshot {
+		if _, err = tx.Exec(ctx, `UPDATE live_docs SET snapshot_seq=$2,updated_at=now() WHERE artifact_id=$1`, artifactID, in.LiveSnapshotSeq); err != nil {
+			return Artifact{}, Version{}, err
+		}
+		if in.LiveFinish {
+			if _, err = tx.Exec(ctx, `UPDATE live_docs SET state='finished',finished_at=now() WHERE artifact_id=$1`, artifactID); err != nil {
+				return Artifact{}, Version{}, err
+			}
+			if _, err = tx.Exec(ctx, `DELETE FROM live_blocks WHERE artifact_id=$1 AND deleted_at IS NOT NULL`, artifactID); err != nil {
+				return Artifact{}, Version{}, err
+			}
+			if _, err = tx.Exec(ctx, `UPDATE live_blocks SET lease_client=NULL,lease_user=NULL,lease_until=NULL WHERE artifact_id=$1`, artifactID); err != nil {
+				return Artifact{}, Version{}, err
+			}
+		}
+		if _, err = tx.Exec(ctx, `SELECT pg_notify($1,$2)`, LiveChannelState, artifactID); err != nil {
+			return Artifact{}, Version{}, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return Artifact{}, Version{}, err

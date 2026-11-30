@@ -209,3 +209,53 @@ ALTER TABLE branding_themes ADD COLUMN IF NOT EXISTS favicon_data bytea;
 INSERT INTO branding_themes (name,site_name,tagline,hero_title,hero_highlight,hero_description,background_color,panel_color,text_color,muted_color,primary_color,accent_color,logo_mime,logo_data,favicon_mime,favicon_data)
 SELECT theme_name,site_name,tagline,hero_title,hero_highlight,hero_description,background_color,panel_color,text_color,muted_color,primary_color,accent_color,logo_mime,logo_data,favicon_mime,favicon_data FROM instance_branding WHERE singleton=true
 ON CONFLICT (name) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS live_docs (
+    artifact_id text PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+    state text NOT NULL DEFAULT 'live' CHECK (state IN ('live', 'finished')),
+    seq bigint NOT NULL DEFAULT 0,
+    snapshot_seq bigint NOT NULL DEFAULT 0,
+    title_human boolean NOT NULL DEFAULT false,
+    created_by text NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    finished_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS live_blocks (
+    artifact_id text NOT NULL REFERENCES live_docs(artifact_id) ON DELETE CASCADE,
+    id text NOT NULL,
+    pos text NOT NULL COLLATE "C",
+    type text NOT NULL,
+    text text NOT NULL DEFAULT '',
+    attrs jsonb NOT NULL DEFAULT '{}'::jsonb,
+    origin text NOT NULL CHECK (origin IN ('human', 'agent')),
+    protected boolean NOT NULL DEFAULT false,
+    rev integer NOT NULL DEFAULT 1,
+    seq bigint NOT NULL DEFAULT 0,
+    created_by text NOT NULL REFERENCES users(id),
+    updated_by text NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    deleted_at timestamptz,
+    lease_client text,
+    lease_user text REFERENCES users(id),
+    lease_until timestamptz,
+    PRIMARY KEY (artifact_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS live_blocks_pos_idx ON live_blocks(artifact_id, pos);
+CREATE INDEX IF NOT EXISTS live_blocks_seq_idx ON live_blocks(artifact_id, seq);
+
+CREATE TABLE IF NOT EXISTS live_ops (
+    artifact_id text NOT NULL REFERENCES live_docs(artifact_id) ON DELETE CASCADE,
+    seq bigint NOT NULL,
+    client_id text NOT NULL,
+    client_op_id text NOT NULL DEFAULT '',
+    actor_id text NOT NULL REFERENCES users(id),
+    origin text NOT NULL CHECK (origin IN ('human', 'agent')),
+    op jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (artifact_id, seq)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS live_ops_dedupe_idx ON live_ops(artifact_id, client_id, client_op_id) WHERE client_op_id <> '';
+CREATE INDEX IF NOT EXISTS live_ops_created_idx ON live_ops(created_at);
