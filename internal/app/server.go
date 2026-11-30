@@ -633,7 +633,7 @@ func (s *Server) renderViewer(r *http.Request, w http.ResponseWriter, v store.Ve
 	liveReopen := false
 	if user != nil && artifact.Live == "finished" {
 		if doc, docErr := s.db.LiveDoc(r.Context(), artifact.ID); docErr == nil {
-			liveReopen = liveCanFinish(artifact, doc)
+			liveReopen = s.liveCanFinish(artifact, doc)
 		}
 	}
 	_ = s.tpl.ExecuteTemplate(w, "viewer", map[string]any{"User": user, "Version": v, "Artifact": artifact, "ContentSource": source, "ContentOrigin": contentOrigin, "CanShare": canShare, "Comments": user != nil, "Branding": branding, "LiveReopen": liveReopen})

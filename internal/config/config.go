@@ -49,7 +49,10 @@ type Config struct {
 	AuditRetention      time.Duration
 	TrustProxyCIDRs     []netip.Prefix
 
-	SwitchboardOAuthSubject   string
+	SwitchboardOAuthSubject string
+	// AgentSubjects are identities whose live doc writes count as an agent's:
+	// the gateway's own service client and any configured agent clients.
+	AgentSubjects             map[string]struct{}
 	SwitchboardAccessClientID string
 	// SwitchboardServiceSubjects are non-person subjects Switchboard may name;
 	// each acts as its own never-admin service user.
@@ -163,6 +166,7 @@ func Load() (Config, error) {
 		TrustProxyCIDRs:     trustedProxies,
 
 		SwitchboardOAuthSubject:   strings.TrimSpace(os.Getenv("RENDERCASE_SWITCHBOARD_OAUTH_SUBJECT")),
+		AgentSubjects:             agentSubjects(os.Getenv("RENDERCASE_AGENT_SUBJECTS"), os.Getenv("RENDERCASE_SWITCHBOARD_OAUTH_SUBJECT")),
 		SwitchboardAccessClientID: strings.TrimSpace(os.Getenv("RENDERCASE_SWITCHBOARD_ACCESS_CLIENT_ID")),
 
 		SwitchboardServiceSubjects: csvSet(os.Getenv("RENDERCASE_SWITCHBOARD_SERVICE_SUBJECTS")),
@@ -356,6 +360,17 @@ func csv(raw string) []string {
 		}
 	}
 	return values
+}
+
+// agentSubjects combines the configured agent identities with the gateway's
+// service client. A call the gateway makes without naming a person is an
+// unattended workload, so it is an agent too.
+func agentSubjects(raw, gateway string) map[string]struct{} {
+	set := csvSet(raw)
+	if gateway = strings.TrimSpace(gateway); gateway != "" {
+		set[gateway] = struct{}{}
+	}
+	return set
 }
 
 func csvSet(raw string) map[string]struct{} {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"io"
 	"net/http"
@@ -585,5 +586,53 @@ func TestLiveStreamHeartbeatAndRevokedAccessIntegration(t *testing.T) {
 	case <-ended:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stream stayed open after access was revoked")
+	}
+}
+
+// A gateway that calls without naming a person is an unattended workload: its
+// writes are an agent's even though its identity is an ordinary OIDC client.
+func TestLiveGatewayClientIsAnAgentIntegration(t *testing.T) {
+	f := newLiveFixture(t)
+	ctx := t.Context()
+	gateway, err := f.db.UpsertUser(ctx, "client-gateway", "", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.cfg.AgentSubjects = map[string]struct{}{"client-gateway": {}}
+	doc, err := f.s.createLiveDoc(ctx, gateway, "Agent notes", "authenticated", []liveNewBlock{{Text: "heard in the meeting"}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := doc.Blocks[0]
+	if block.Origin != store.LiveOriginAgent || block.Protected || block.CreatedBy.DisplayName != "client-gateway" {
+		t.Fatalf("gateway block = %+v", block)
+	}
+	// The gateway client is not a service user, so it can also write to a doc
+	// a person created and shared with every account.
+	personDoc := f.newDoc(f.owner, liveNewBlock{Text: "written by a person"})
+	text := "added by the agent"
+	events, _, err := f.s.applyLiveOps(ctx, gateway, personDoc.ArtifactID, "mcp:gateway", []store.LiveOp{{Kind: "insert", ID: "b_0000000000000077", Text: &text}})
+	if err != nil || events[0].Origin != store.LiveOriginAgent || events[0].Block.Protected {
+		t.Fatalf("agent insert into a person's doc = %+v, %v", events, err)
+	}
+	_, _, err = f.s.applyLiveOps(ctx, gateway, personDoc.ArtifactID, "mcp:gateway", []store.LiveOp{{Kind: "update", ID: personDoc.Blocks[0].ID, Text: &text}})
+	var rejected *store.LiveOpError
+	if !errors.As(err, &rejected) || rejected.Code != store.LiveCodeProtected {
+		t.Fatalf("agent edit of a person's block: %v", err)
+	}
+	// A person's edit protects the agent's block, and anyone with access may
+	// finish a doc an agent owns, but not one a person owns.
+	edited := "corrected"
+	if _, _, err := f.s.applyLiveOps(ctx, f.viewer, doc.ArtifactID, "client-0001", []store.LiveOp{{Kind: "update", ID: block.ID, Text: &edited}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = f.s.applyLiveOps(ctx, gateway, doc.ArtifactID, "mcp:gateway", []store.LiveOp{{Kind: "delete", ID: block.ID}}); !errors.As(err, &rejected) || (rejected.Code != store.LiveCodeProtected && rejected.Code != store.LiveCodeBusy) {
+		t.Fatalf("agent delete of an edited block: %v", err)
+	}
+	if out, err := f.s.snapshotLiveDoc(ctx, f.viewer, doc.ArtifactID, true, ""); err != nil || out.State != "finished" {
+		t.Fatalf("participant finishes an agent's doc = %+v, %v", out, err)
+	}
+	if _, err := f.s.snapshotLiveDoc(ctx, gateway, personDoc.ArtifactID, true, ""); !errors.Is(err, errLiveForbidden) {
+		t.Fatalf("agent finishes a person's doc: %v", err)
 	}
 }
