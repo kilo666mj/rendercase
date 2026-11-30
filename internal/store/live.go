@@ -93,6 +93,7 @@ type LiveDoc struct {
 	SnapshotSeq    int64
 	LatestVersion  int
 	OwnerID        string
+	OwnerSubject   string
 	OwnerIsService bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
@@ -133,15 +134,17 @@ type liveStoredOp struct {
 // canonical form; it runs inside the op transaction on the merged block.
 type LiveApply struct {
 	ArtifactID, ActorID, ClientID string
-	Ops                           []LiveOp
-	Normalize                     func(b *LiveBlock) error
+	// Agent marks the actor as an agent even though it is not a service user.
+	Agent     bool
+	Ops       []LiveOp
+	Normalize func(b *LiveBlock) error
 }
 
 type NewLiveDoc struct {
 	ArtifactID, UserID, Title, Visibility, ViewerSubject string
 }
 
-const liveDisplayName = `COALESCE(NULLIF(%[1]s.display_name,''),%[1]s.username)`
+const liveDisplayName = `COALESCE(NULLIF(%[1]s.display_name,''),NULLIF(%[1]s.username,''),%[1]s.oidc_subject)`
 
 func (d *DB) CreateLiveDoc(ctx context.Context, in NewLiveDoc) (err error) {
 	if in.Visibility != "private" && in.Visibility != "authenticated" {
@@ -173,10 +176,10 @@ func (d *DB) CreateLiveDoc(ctx context.Context, in NewLiveDoc) (err error) {
 // LiveDoc returns the live doc of an active artifact, or ErrNotFound.
 func (d *DB) LiveDoc(ctx context.Context, artifactID string) (LiveDoc, error) {
 	var doc LiveDoc
-	err := d.Pool.QueryRow(ctx, `SELECT d.artifact_id,a.title,d.state,d.seq,d.snapshot_seq,a.latest_version,a.owner_id,u.is_service,d.created_at,d.updated_at,d.finished_at
+	err := d.Pool.QueryRow(ctx, `SELECT d.artifact_id,a.title,d.state,d.seq,d.snapshot_seq,a.latest_version,a.owner_id,u.oidc_subject,u.is_service,d.created_at,d.updated_at,d.finished_at
 		FROM live_docs d JOIN artifacts a ON a.id=d.artifact_id AND a.deleted_at IS NULL JOIN users u ON u.id=a.owner_id
 		WHERE d.artifact_id=$1`, artifactID).
-		Scan(&doc.ArtifactID, &doc.Title, &doc.State, &doc.Seq, &doc.SnapshotSeq, &doc.LatestVersion, &doc.OwnerID, &doc.OwnerIsService, &doc.CreatedAt, &doc.UpdatedAt, &doc.FinishedAt)
+		Scan(&doc.ArtifactID, &doc.Title, &doc.State, &doc.Seq, &doc.SnapshotSeq, &doc.LatestVersion, &doc.OwnerID, &doc.OwnerSubject, &doc.OwnerIsService, &doc.CreatedAt, &doc.UpdatedAt, &doc.FinishedAt)
 	return doc, translate(err)
 }
 
@@ -304,7 +307,7 @@ func (d *DB) ApplyLiveOps(ctx context.Context, in LiveApply) (_ []LiveEvent, _ i
 		return nil, 0, translate(err)
 	}
 	origin := LiveOriginHuman
-	if service {
+	if service || in.Agent {
 		origin = LiveOriginAgent
 	}
 	a := &liveApplier{ctx: ctx, tx: tx, in: in, actor: actor, origin: origin, titleHuman: titleHuman}

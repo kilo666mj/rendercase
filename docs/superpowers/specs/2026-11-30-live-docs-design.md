@@ -30,8 +30,15 @@ bundles editable.
 - The meeting agent has its own identity. It reaches Rendercase through
   Switchboard as a service subject, not as a delegated person, so it is a
   Rendercase service user (`users.is_service`). A write is an agent write
-  exactly when its actor is a service user. The channel does not matter: a
-  person using MCP or a bearer token is still a person.
+  when its actor is a service user. The channel does not matter: a person
+  using MCP or a bearer token is still a person.
+- In `oidc` mode there are no service users, so two more identities count as
+  agents: the Switchboard service client when it calls without a delegated
+  person (`RENDERCASE_SWITCHBOARD_OAUTH_SUBJECT`), and any subject listed in
+  `RENDERCASE_AGENT_SUBJECTS`. A doc such an identity owns is finishable by
+  anyone with access, like a doc a service user owns. Unlike a service user,
+  these identities see artifacts shared with every account, so such an agent
+  can also join a doc a person created.
 - Finishing a live doc publishes a snapshot as a normal immutable version.
   Share links, comments, and audit keep working on versions only.
 - Joining the meeting and obtaining a transcript is outside Rendercase.
@@ -51,9 +58,6 @@ bundles editable.
 - An agent joining a doc a person created. Service users are excluded from
   `authenticated` visibility and nothing grants them access to another
   owner's artifact, so in this design the agent creates the doc.
-- Agent identities in `oidc` browser mode. Service subjects exist only with
-  `cloudflare_access` mode and `RENDERCASE_SWITCHBOARD_SERVICE_SUBJECTS`
-  today; elsewhere every writer is a person and nothing is agent-origin.
 
 ## Concepts
 

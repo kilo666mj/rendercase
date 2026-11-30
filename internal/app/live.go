@@ -163,8 +163,17 @@ func (s *Server) artifactURL(artifactID string) string {
 	return strings.TrimRight(s.cfg.PublicURL.String(), "/") + "/a/" + artifactID
 }
 
-func liveCanFinish(a store.Artifact, doc store.LiveDoc) bool {
-	return a.Role == "owner" || doc.OwnerIsService
+// agentSubject reports whether an identity's live doc writes are an agent's:
+// a service user, or a subject the deployment lists as an agent.
+func (s *Server) agentSubject(subject string) bool {
+	_, ok := s.cfg.AgentSubjects[subject]
+	return ok
+}
+
+// liveCanFinish lets the owner publish, finish and reopen. A doc an agent owns
+// has no person in charge, so anyone with access may.
+func (s *Server) liveCanFinish(a store.Artifact, doc store.LiveDoc) bool {
+	return a.Role == "owner" || doc.OwnerIsService || s.agentSubject(doc.OwnerSubject)
 }
 
 // liveAccess resolves a live doc the user can see. Everyone who can see the
@@ -183,7 +192,7 @@ func (s *Server) liveAccess(ctx context.Context, user store.User, artifactID str
 
 func (s *Server) liveDocView(a store.Artifact, doc store.LiveDoc) liveDocView {
 	return liveDocView{ArtifactID: doc.ArtifactID, Title: doc.Title, State: doc.State, Seq: doc.Seq, LatestVersion: doc.LatestVersion,
-		CanEdit: doc.State == "live", CanFinish: liveCanFinish(a, doc), URL: s.artifactURL(doc.ArtifactID), Blocks: []store.LiveBlock{}}
+		CanEdit: doc.State == "live", CanFinish: s.liveCanFinish(a, doc), URL: s.artifactURL(doc.ArtifactID), Blocks: []store.LiveBlock{}}
 }
 
 func (s *Server) getLiveDoc(ctx context.Context, user store.User, artifactID string, withDeleted bool) (liveDocView, error) {
@@ -288,7 +297,7 @@ func (s *Server) createLiveDoc(ctx context.Context, user store.User, title, visi
 	}
 	s.auditContext(ctx, user.ID, "", artifactID, "live.create", details)
 	if len(ops) > 0 {
-		if _, _, err = s.db.ApplyLiveOps(ctx, store.LiveApply{ArtifactID: artifactID, ActorID: user.ID, ClientID: "create:" + id, Ops: ops, Normalize: normalizeLiveBlock}); err != nil {
+		if _, _, err = s.db.ApplyLiveOps(ctx, store.LiveApply{ArtifactID: artifactID, ActorID: user.ID, ClientID: "create:" + id, Agent: s.agentSubject(user.Subject), Ops: ops, Normalize: normalizeLiveBlock}); err != nil {
 			return liveDocView{}, err
 		}
 	}
@@ -347,7 +356,7 @@ func (s *Server) applyLiveOps(ctx context.Context, user store.User, artifactID, 
 	if !s.live().allow(user.ID + "/" + clientID) {
 		return nil, 0, errLiveRateLimited
 	}
-	events, seq, err := s.db.ApplyLiveOps(ctx, store.LiveApply{ArtifactID: artifactID, ActorID: user.ID, ClientID: clientID, Ops: ops, Normalize: normalizeLiveBlock})
+	events, seq, err := s.db.ApplyLiveOps(ctx, store.LiveApply{ArtifactID: artifactID, ActorID: user.ID, ClientID: clientID, Agent: s.agentSubject(user.Subject), Ops: ops, Normalize: normalizeLiveBlock})
 	if err != nil {
 		return nil, 0, notFoundAs(err, errLiveNotFound)
 	}
@@ -391,7 +400,7 @@ func (s *Server) snapshotLiveDoc(ctx context.Context, user store.User, artifactI
 		if err != nil {
 			return liveSnapshotView{}, err
 		}
-		if !liveCanFinish(a, doc) {
+		if !s.liveCanFinish(a, doc) {
 			return liveSnapshotView{}, errLiveForbidden
 		}
 		view := liveSnapshotView{ArtifactID: doc.ArtifactID, Version: doc.LatestVersion, State: doc.State, URL: s.artifactURL(doc.ArtifactID)}
@@ -460,7 +469,7 @@ func (s *Server) reopenLiveDoc(ctx context.Context, user store.User, artifactID,
 	if err != nil {
 		return liveDocView{}, err
 	}
-	if !liveCanFinish(a, doc) {
+	if !s.liveCanFinish(a, doc) {
 		return liveDocView{}, errLiveForbidden
 	}
 	if doc.State == "finished" {

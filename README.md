@@ -300,14 +300,17 @@ bundle and runs no uploaded code. Opening its artifact URL shows the editor.
 - **One editor per block.** While someone types in a block, others see their
   name on it and cannot change it. Different blocks are edited in parallel.
 - **People outrank agents.** A write counts as an agent's when it comes from a
-  service user (see `RENDERCASE_SWITCHBOARD_SERVICE_SUBJECTS`). An agent can
+  service user (see `RENDERCASE_SWITCHBOARD_SERVICE_SUBJECTS`), from the
+  Switchboard service client acting without a delegated person
+  (`RENDERCASE_SWITCHBOARD_OAUTH_SUBJECT`), or from a subject listed in
+  `RENDERCASE_AGENT_SUBJECTS`. An agent can
   add blocks anywhere, but it cannot change, move, or delete a block a person
   wrote or edited.
 - **Finishing.** **Finish** publishes the doc as an ordinary immutable version
   (static HTML with no script, plus `notes.md` and `doc.json`) and closes it
   for editing. **Save checkpoint** publishes a version and keeps editing open.
-  The owner can do both and can reopen the doc; when a service user owns the
-  doc, so can anyone with access.
+  The owner can do both and can reopen the doc; when an agent owns the doc,
+  so can anyone with access.
 - **Sharing and comments** work on the published versions, as for any other
   artifact. A live doc cannot be shared before its first version, and share
   links never show the live editor.
@@ -316,8 +319,9 @@ bundle and runs no uploaded code. Opening its artifact URL shows the editor.
 Agents use `rendercase_live_create`, `rendercase_live_get`,
 `rendercase_live_append`, `rendercase_live_update`, `rendercase_live_delete`,
 and `rendercase_live_finish`. The REST API is under `/api/v1/live`. An agent
-running as a service user sees only the docs it created, so the agent creates
-the doc and shares its URL.
+running as a service user sees only the docs it created, so that agent creates
+the doc and shares its URL. An agent that is an ordinary client identity can
+also write to any doc it has access to.
 
 Changes reach browsers over a Server-Sent Events stream at
 `/api/v1/live/{artifact}/events`, and reach other replicas through PostgreSQL
@@ -472,6 +476,7 @@ are listed in [.env.example](.env.example). Optional controls include:
 | `RENDERCASE_ADMIN_GROUPS` | — | Access groups granted administrator rights |
 | `RENDERCASE_OAUTH_SCOPE` | `rendercase:mcp` | Required MCP token scope |
 | `RENDERCASE_SWITCHBOARD_OAUTH_SUBJECT` | — | Switchboard service-client subject allowed to delegate an existing user |
+| `RENDERCASE_AGENT_SUBJECTS` | — | Comma-separated subjects whose live doc writes count as an agent's, in addition to service users and the Switchboard service client |
 | `RENDERCASE_SWITCHBOARD_ACCESS_CLIENT_ID` | — | Switchboard Access service-token client ID allowed to delegate an existing user |
 | `RENDERCASE_SWITCHBOARD_SERVICE_SUBJECTS` | — | Comma-separated non-person subjects Switchboard may name; each acts as its own never-admin service user |
 | `RENDERCASE_MAX_BUNDLE_BYTES` | `26214400` | ZIP and expanded bundle limit |
