@@ -145,6 +145,10 @@ func TestLiveMCPToolsIntegration(t *testing.T) {
 	if failure != "" || out["version"].(float64) != 1 || out["state"] != "live" {
 		t.Fatalf("checkpoint = %q %v", failure, out)
 	}
+	// A partial read reports the published version too.
+	if failure, out = call(agent, "rendercase_live_get", map[string]any{"artifact_id": artifactID, "since_seq": seq}); failure != "" || out["partial"] != true || out["latest_version"].(float64) != 1 {
+		t.Fatalf("partial read after checkpoint = %q %v", failure, out)
+	}
 	failure, out = call(agent, "rendercase_live_finish", map[string]any{"artifact_id": artifactID})
 	if failure != "" || out["version"].(float64) != 1 || out["state"] != "finished" {
 		t.Fatalf("finish = %q %v", failure, out)

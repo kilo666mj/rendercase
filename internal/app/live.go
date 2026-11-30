@@ -143,13 +143,14 @@ type liveDocView struct {
 }
 
 type liveChangesView struct {
-	ArtifactID string            `json:"artifact_id"`
-	Title      string            `json:"title"`
-	State      string            `json:"state"`
-	Seq        int64             `json:"seq"`
-	Reset      bool              `json:"reset"`
-	Blocks     []store.LiveBlock `json:"blocks"`
-	Deleted    []string          `json:"deleted"`
+	ArtifactID    string            `json:"artifact_id"`
+	Title         string            `json:"title"`
+	State         string            `json:"state"`
+	Seq           int64             `json:"seq"`
+	LatestVersion int               `json:"latest_version"`
+	Reset         bool              `json:"reset"`
+	Blocks        []store.LiveBlock `json:"blocks"`
+	Deleted       []string          `json:"deleted"`
 }
 
 type liveSnapshotView struct {
@@ -368,7 +369,7 @@ func (s *Server) liveChanges(ctx context.Context, user store.User, artifactID st
 	if err != nil {
 		return liveChangesView{}, err
 	}
-	out := liveChangesView{ArtifactID: doc.ArtifactID, Title: doc.Title, State: doc.State, Seq: doc.Seq, Blocks: []store.LiveBlock{}, Deleted: []string{}}
+	out := liveChangesView{ArtifactID: doc.ArtifactID, Title: doc.Title, State: doc.State, Seq: doc.Seq, LatestVersion: doc.LatestVersion, Blocks: []store.LiveBlock{}, Deleted: []string{}}
 	if since < 0 || since > doc.Seq {
 		out.Reset, since = true, 0
 	}
