@@ -295,10 +295,16 @@
   // ---- editing
   function blockOf(node){var row=node&&node.closest?node.closest('.lb'):null;return row?blocks.get(row.dataset.id):null}
   function readText(node,b){var t=node.textContent.replace(/\r/g,'');return MULTILINE[b.type]?t:t.replace(/\n/g,' ')}
-  var SHORTCUTS=[[/^### /,'heading',{level:3}],[/^## /,'heading',{level:2}],[/^# /,'heading',{level:1}],[/^[-*] /,'bullet'],[/^1[.)] /,'numbered'],[/^\[ ?\] /,'todo'],[/^> /,'quote'],[/^```/,'code']];
+  var SHORTCUTS=[[/^### /,'heading',{level:3}],[/^## /,'heading',{level:2}],[/^# /,'heading',{level:1}],[/^[-*] /,'bullet'],[/^1[.)] /,'numbered'],[/^> /,'quote'],[/^```/,'code']];
   docEl.addEventListener('input',function(e){
     var b=blockOf(e.target);if(!b||!e.target.classList.contains('lb-text'))return;
     b.text=readText(e.target,b);
+    var box=(b.type==='paragraph'||b.type==='bullet')&&/^\[([ xX]?)\] /.exec(b.text);
+    if(box){
+      // "[] ", "[ ] " or "[x] " makes a checkbox, also after "- " has already made a bullet.
+      clearTimeout(dirty.get(b.id));dirty.delete(b.id);
+      retype(b,'todo',b.text.slice(box[0].length),{indent:(b.attrs||{}).indent||0,checked:/x/i.test(box[1])});focusBlock(b.id,0);return;
+    }
     if(b.type==='paragraph'){
       if(b.text==='---'){retype(b,'divider','');focusBlock(newBlock(b.id,'paragraph',''),0);return}
       for(var i=0;i<SHORTCUTS.length;i++){
