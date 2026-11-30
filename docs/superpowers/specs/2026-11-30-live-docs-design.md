@@ -165,7 +165,7 @@ CREATE INDEX IF NOT EXISTS live_ops_created_idx ON live_ops(created_at);
 
 - `text` is plain text. Outside `code` blocks it may contain an inline
   Markdown subset that the editor and snapshot render: `**bold**`, `*italic*`,
-  `` `code` ``, and `[label](url)` with `http` or `https` URLs only. Anything
+  `` `code` ``, and `[label](https://example.com)` with `http` or `https` URLs only. Anything
   else renders literally. The server stores the text verbatim and never
   interprets it.
 - The server validates `type`, rejects unknown `attrs` keys, and rejects
