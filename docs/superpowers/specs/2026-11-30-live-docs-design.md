@@ -452,6 +452,9 @@ All routes are on the management origin behind `requireUser`.
   block's characters are the same focused or not and the caret never jumps.
   Everything is built with DOM nodes and `textContent`, never `innerHTML`.
   Published snapshots render the Markdown fully and drop the markers.
+- Links are styled in the editor but do not navigate; text typed into the
+  page never becomes a link target there. Published snapshots, rendered by
+  the server, carry real `http` and `https` links.
 - Editing: Enter splits a block, Backspace at the start merges with the
   previous one, Tab and Shift+Tab change indent, and Markdown prefixes (`# `,
   `- `, `1. `, `[] `, `> `) convert the block type. Text updates are sent

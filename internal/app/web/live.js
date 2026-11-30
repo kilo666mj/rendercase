@@ -47,7 +47,8 @@
       }
       if(rest[0]==='['){
         var m=LINK.exec(rest);
-        if(m){flush(i);node=el('a','lb-link',m[1]);node.href=m[2];node.rel='noopener noreferrer';node.target='_blank';into.append(marker('['),node,marker(']('+m[2]+')'));i+=m[0].length;plain=i;continue}
+        // Styled, not navigable: text typed into the editor never becomes a link target here. Published versions render real links.
+        if(m){flush(i);into.append(marker('['),el('span','lb-link',m[1]),marker(']('+m[2]+')'));i+=m[0].length;plain=i;continue}
       }
       i++;
     }
@@ -378,10 +379,6 @@
     if(e.target.classList.contains('lb-mark')&&b.type==='todo'&&editable()&&!busyBy(b.id)){
       flushText(b.id);b.attrs=attrsFor('todo',{indent:(b.attrs||{}).indent,checked:!(b.attrs||{}).checked});paintRow(b,false);send([{op:'update',id:b.id,attrs:b.attrs}]);
     }
-  });
-  docEl.addEventListener('mousedown',function(e){
-    // Links open instead of placing the caret; the block is still editable from anywhere else.
-    if(e.target.classList&&e.target.classList.contains('lb-link')&&e.button===0){e.preventDefault();window.open(e.target.href,'_blank','noopener,noreferrer')}
   });
   docEl.addEventListener('focusin',function(e){
     var b=blockOf(e.target);if(!b)return;
