@@ -285,6 +285,47 @@ Agents read feedback with `rendercase_list_comments`, reply with
 API is under `/api/v1/artifacts/{artifact}/threads`, `/api/v1/threads/{thread}`,
 and `/api/v1/comments/{comment}`.
 
+## Live docs
+
+A live doc is a document that several people and an agent edit at the same
+time, with every change appearing for everyone as it is made. It is meant for
+notes taken during a meeting: an agent appends what it hears, and the people
+in the meeting correct and extend it.
+
+A live doc is an ordered list of text blocks (headings, paragraphs, lists,
+to-dos, quotes, code, dividers) stored in PostgreSQL. It is not an uploaded
+bundle and runs no uploaded code. Opening its artifact URL shows the editor.
+
+- **Who can edit.** Everyone who can view the artifact can edit its live doc.
+- **One editor per block.** While someone types in a block, others see their
+  name on it and cannot change it. Different blocks are edited in parallel.
+- **People outrank agents.** A write counts as an agent's when it comes from a
+  service user (see `RENDERCASE_SWITCHBOARD_SERVICE_SUBJECTS`). An agent can
+  add blocks anywhere, but it cannot change, move, or delete a block a person
+  wrote or edited.
+- **Finishing.** **Finish** publishes the doc as an ordinary immutable version
+  (static HTML with no script, plus `notes.md` and `doc.json`) and closes it
+  for editing. **Save checkpoint** publishes a version and keeps editing open.
+  The owner can do both and can reopen the doc; when a service user owns the
+  doc, so can anyone with access.
+- **Sharing and comments** work on the published versions, as for any other
+  artifact. A live doc cannot be shared before its first version, and share
+  links never show the live editor.
+- **Limits.** 2,000 blocks per doc, 10,000 characters per block.
+
+Agents use `rendercase_live_create`, `rendercase_live_get`,
+`rendercase_live_append`, `rendercase_live_update`, `rendercase_live_delete`,
+and `rendercase_live_finish`. The REST API is under `/api/v1/live`. An agent
+running as a service user sees only the docs it created, so the agent creates
+the doc and shares its URL.
+
+Changes reach browsers over a Server-Sent Events stream at
+`/api/v1/live/{artifact}/events`, and reach other replicas through PostgreSQL
+`LISTEN`/`NOTIFY`. Each replica keeps one extra database connection for this.
+A reverse proxy in front of the management hostname must not buffer that
+response and must allow it to stay open; the server sends an event at least
+every 15 seconds.
+
 ## Links between artifacts
 
 Artifact frames are sandboxed and cannot navigate the viewer, so a plain link to
@@ -357,6 +398,12 @@ Available MCP tools:
 - `rendercase_list_comments`
 - `rendercase_reply_comment`
 - `rendercase_resolve_comment_thread`
+- `rendercase_live_create`
+- `rendercase_live_get`
+- `rendercase_live_append`
+- `rendercase_live_update`
+- `rendercase_live_delete`
+- `rendercase_live_finish`
 - `rendercase_admin_list` (administrators only)
 - `rendercase_admin_get_branding` (administrators only)
 - `rendercase_admin_update_branding` (administrators only)
@@ -452,6 +499,10 @@ Durations use Go syntax such as `30m`, `12h`, or `168h`. See
   it never trusts an identity header without cryptographic verification.
 - Existing artifact versions are immutable, and shares pin a version by default.
 - Request sizes, titles, comments, anchors, and upload expansion are bounded.
+- The live doc editor runs on the management origin and builds every block
+  from text; it never inserts stored content as HTML. Published snapshots
+  contain no script. Audit events for live docs record ids and counts, never
+  block text.
 - The comment bridge is injected only into signed-in views. Messages from the
   artifact frame are validated as untrusted input, and the frame never receives
   comment bodies or author identities.

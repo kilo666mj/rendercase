@@ -11,3 +11,14 @@
     window.location.assign('/a/'+m.artifact);
   });
 })();
+(function(){
+  // A finished live doc is reopened from its published view.
+  var reopen=document.getElementById('live-reopen');if(!reopen)return;
+  reopen.addEventListener('click',function(){
+    reopen.disabled=true;
+    fetch('/api/v1/live/'+encodeURIComponent(reopen.dataset.artifact)+'/reopen',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(r){
+      if(!r.ok)throw new Error('Reopen failed.');
+      window.location.assign('/a/'+encodeURIComponent(reopen.dataset.artifact));
+    }).catch(function(){reopen.disabled=false;reopen.textContent='Reopen failed — retry'});
+  });
+})();

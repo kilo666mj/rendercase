@@ -199,11 +199,12 @@ type mcpArtifact struct {
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 	Role          string    `json:"role"`
+	Live          string    `json:"live,omitempty"`
 }
 
 func artifactForMCP(a store.Artifact) mcpArtifact {
 	return mcpArtifact{ID: a.ID, OwnerID: a.OwnerID, Slug: a.Slug, Title: a.Title, Visibility: a.Visibility,
-		LatestVersion: a.LatestVersion, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, Role: a.Role}
+		LatestVersion: a.LatestVersion, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, Role: a.Role, Live: a.Live}
 }
 
 type mcpShare struct {
@@ -409,6 +410,9 @@ func (s *Server) newMCPServer(user store.User) *mcp.Server {
 		if err != nil {
 			return nil, getOutput{}, errors.New("artifact access required")
 		}
+		if a.LatestVersion == 0 {
+			return nil, getOutput{}, errNoPublishedVersion
+		}
 		if in.Version == 0 {
 			in.Version = a.LatestVersion
 		}
@@ -436,6 +440,9 @@ func (s *Server) newMCPServer(user store.User) *mcp.Server {
 			a, err := s.db.ArtifactForUser(ctx, in.ArtifactID, user.ID)
 			if err != nil || a.Role != "owner" {
 				return nil, createUploadOutput{}, errors.New("artifact owner access required")
+			}
+			if a.Live != "" {
+				return nil, createUploadOutput{}, store.ErrLiveDocArtifact
 			}
 		}
 		id, err := securetoken.ID()
@@ -478,6 +485,9 @@ func (s *Server) newMCPServer(user store.User) *mcp.Server {
 		a, err := s.db.ArtifactForUser(ctx, in.ArtifactID, user.ID)
 		if err != nil || a.Role != "owner" {
 			return nil, shareOutput{}, errors.New("artifact owner access required")
+		}
+		if a.LatestVersion == 0 {
+			return nil, shareOutput{}, errNoPublishedVersion
 		}
 		if in.Version == nil {
 			version := a.LatestVersion
@@ -554,6 +564,7 @@ func (s *Server) newMCPServer(user store.User) *mcp.Server {
 		}
 		return textResult(text), t, nil
 	})
+	s.addLiveMCPTools(server, user)
 	if user.Admin {
 		mcp.AddTool(server, &mcp.Tool{Name: "rendercase_admin_get_branding", Description: "Get the instance-wide name, messaging, color theme, logo, and favicon status. Administrator access required; binary image data is omitted.", Annotations: mcpkit.ReadOnly(false)}, func(ctx context.Context, _ *mcp.CallToolRequest, _ listInput) (*mcp.CallToolResult, brandingOutput, error) {
 			b, err := s.branding(ctx)
@@ -670,6 +681,9 @@ func (s *Server) publishBundleForUser(ctx context.Context, user store.User, in p
 		a, err := s.db.ArtifactForUser(ctx, in.ArtifactID, user.ID)
 		if err != nil || a.Role != "owner" {
 			return commitOutput{}, errors.New("artifact owner access required")
+		}
+		if a.Live != "" {
+			return commitOutput{}, store.ErrLiveDocArtifact
 		}
 	}
 	maxEncodedBytes := ((s.cfg.MaxBundleBytes + 2) / 3 * 4) + 1024

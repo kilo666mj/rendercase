@@ -52,6 +52,8 @@ type Server struct {
 	brandingMu           sync.Mutex
 	brandingCache        store.Branding
 	brandingExpires      time.Time
+	liveOnce             sync.Once
+	liveHub              *liveHub
 }
 
 const brandingCacheTTL = 30 * time.Second
@@ -125,6 +127,7 @@ func (s *Server) Handler() http.Handler {
 	mainMux.HandleFunc("GET /static/admin.js", staticWebFile("web/admin.js", "text/javascript; charset=utf-8"))
 	mainMux.HandleFunc("GET /static/comments.js", staticWebFile("web/comments.js", "text/javascript; charset=utf-8"))
 	mainMux.HandleFunc("GET /static/nav.js", staticWebFile("web/nav.js", "text/javascript; charset=utf-8"))
+	mainMux.HandleFunc("GET /static/live.js", staticWebFile("web/live.js", "text/javascript; charset=utf-8"))
 	mainMux.HandleFunc("GET /auth/login", s.login)
 	mainMux.HandleFunc("GET /api/v1/auth/oidc/callback", s.callback)
 	mainMux.Handle("POST /auth/logout", s.requireUser(http.HandlerFunc(s.logout)))
@@ -150,6 +153,14 @@ func (s *Server) Handler() http.Handler {
 	mainMux.Handle("PUT /api/v1/threads/{thread}/resolution", s.requireUser(http.HandlerFunc(s.setCommentThreadResolvedHTTP)))
 	mainMux.Handle("PATCH /api/v1/comments/{comment}", s.requireUser(http.HandlerFunc(s.editCommentHTTP)))
 	mainMux.Handle("DELETE /api/v1/comments/{comment}", s.requireUser(http.HandlerFunc(s.deleteCommentHTTP)))
+	mainMux.Handle("POST /api/v1/live", s.requireUser(http.HandlerFunc(s.createLiveDocHTTP)))
+	mainMux.Handle("GET /api/v1/live/{artifact}", s.requireUser(http.HandlerFunc(s.getLiveDocHTTP)))
+	mainMux.Handle("POST /api/v1/live/{artifact}/ops", s.requireUser(http.HandlerFunc(s.liveOpsHTTP)))
+	mainMux.Handle("GET /api/v1/live/{artifact}/changes", s.requireUser(http.HandlerFunc(s.liveChangesHTTP)))
+	mainMux.Handle("GET /api/v1/live/{artifact}/events", s.requireUser(http.HandlerFunc(s.liveEventsHTTP)))
+	mainMux.Handle("POST /api/v1/live/{artifact}/presence", s.requireUser(http.HandlerFunc(s.livePresenceHTTP)))
+	mainMux.Handle("POST /api/v1/live/{artifact}/snapshot", s.requireUser(http.HandlerFunc(s.liveSnapshotHTTP)))
+	mainMux.Handle("POST /api/v1/live/{artifact}/reopen", s.requireUser(http.HandlerFunc(s.liveReopenHTTP)))
 	mainMux.Handle("GET /api/v1/admin/artifacts", s.requireUser(s.requireAdmin(http.HandlerFunc(s.adminListArtifacts))))
 	mainMux.Handle("GET /api/v1/admin/branding", s.requireUser(s.requireAdmin(http.HandlerFunc(s.adminBranding))))
 	mainMux.Handle("PUT /api/v1/admin/branding", s.requireUser(s.requireAdmin(http.HandlerFunc(s.adminBranding))))
@@ -444,16 +455,18 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
+// requestUser authenticates a request by bearer token or browser identity.
+func (s *Server) requestUser(r *http.Request) (store.User, error) {
+	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		return s.bearerUser(r)
+	}
+	return s.browserUser(r)
+}
+
 func (s *Server) requireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var u store.User
-		var err error
 		bearer := strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if bearer {
-			u, err = s.bearerUser(r)
-		} else {
-			u, err = s.browserUser(r)
-		}
+		u, err := s.requestUser(r)
 		if err != nil {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				writeError(w, http.StatusUnauthorized, "authentication required")
@@ -564,12 +577,26 @@ func (s *Server) viewer(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if artifact.Live == "live" && (artifact.LatestVersion == 0 || r.URL.Query().Get("view") != "published") {
+		s.renderLiveEditor(w, r, artifact, session)
+		return
+	}
 	v, err := s.db.Version(r.Context(), artifact.ID, artifact.LatestVersion)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	s.renderViewer(r, w, v, artifact, &session, artifact.Role == "owner")
+}
+
+func (s *Server) renderLiveEditor(w http.ResponseWriter, r *http.Request, artifact store.Artifact, user store.User) {
+	branding, err := s.branding(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	_ = s.tpl.ExecuteTemplate(w, "live", map[string]any{"User": user, "Artifact": artifact, "Branding": branding})
 }
 
 func (s *Server) sharedViewer(w http.ResponseWriter, r *http.Request) {
@@ -602,7 +629,14 @@ func (s *Server) renderViewer(r *http.Request, w http.ResponseWriter, v store.Ve
 		return
 	}
 	contentOrigin := s.cfg.ContentURL.Scheme + "://" + s.cfg.ContentURL.Host
-	_ = s.tpl.ExecuteTemplate(w, "viewer", map[string]any{"User": user, "Version": v, "Artifact": artifact, "ContentSource": source, "ContentOrigin": contentOrigin, "CanShare": canShare, "Comments": user != nil, "Branding": branding})
+	// Share viewers pass a zero Artifact, so they never learn a doc is live.
+	liveReopen := false
+	if user != nil && artifact.Live == "finished" {
+		if doc, docErr := s.db.LiveDoc(r.Context(), artifact.ID); docErr == nil {
+			liveReopen = liveCanFinish(artifact, doc)
+		}
+	}
+	_ = s.tpl.ExecuteTemplate(w, "viewer", map[string]any{"User": user, "Version": v, "Artifact": artifact, "ContentSource": source, "ContentOrigin": contentOrigin, "CanShare": canShare, "Comments": user != nil, "Branding": branding, "LiveReopen": liveReopen})
 }
 
 var brandColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -860,6 +894,10 @@ func (s *Server) createUpload(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 403, "artifact owner access required")
 			return
 		}
+		if a.Live != "" {
+			writeError(w, http.StatusConflict, store.ErrLiveDocArtifact.Error())
+			return
+		}
 	}
 	id, err := securetoken.ID()
 	if err != nil {
@@ -928,7 +966,7 @@ func (s *Server) commitUpload(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	a, v, err := s.commitForUser(r.Context(), u, r.PathValue("upload"), in.UploadToken)
 	if err != nil {
-		if errors.Is(err, errUploadNotFound) || errors.Is(err, errUploadNotStaged) {
+		if errors.Is(err, errUploadNotFound) || errors.Is(err, errUploadNotStaged) || errors.Is(err, store.ErrLiveDocArtifact) {
 			writeError(w, http.StatusConflict, err.Error())
 		} else {
 			s.fail(w, r, err)
@@ -952,6 +990,10 @@ func (s *Server) createShare(w http.ResponseWriter, r *http.Request) {
 	a, err := s.db.ArtifactForUser(r.Context(), r.PathValue("artifact"), u.ID)
 	if err != nil || a.Role != "owner" {
 		writeError(w, 403, "artifact owner access required")
+		return
+	}
+	if a.LatestVersion == 0 {
+		writeError(w, http.StatusConflict, errNoPublishedVersion.Error())
 		return
 	}
 	if in.Version == nil {
@@ -1170,6 +1212,8 @@ func safeReturn(v string) string {
 }
 
 const maxTitleBytes = 200
+
+var errNoPublishedVersion = errors.New("this artifact has no published version yet; publish a snapshot of the live doc first")
 
 func normalizeTitle(value string) (string, error) {
 	value = strings.TrimSpace(value)
