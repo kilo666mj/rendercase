@@ -575,10 +575,11 @@ func TestLiveStreamHeartbeatAndRevokedAccessIntegration(t *testing.T) {
 	if _, err := f.db.Pool.Exec(t.Context(), `DELETE FROM artifact_grants WHERE artifact_id=$1 AND user_id=$2`, doc.ArtifactID, f.viewer.ID); err != nil {
 		t.Fatal(err)
 	}
-	ended := make(chan error, 1)
+	// The read ends with an error or EOF either way; only that it ends matters.
+	ended := make(chan struct{})
 	go func() {
-		_, err := io.Copy(io.Discard, stream)
-		ended <- err
+		_, _ = io.Copy(io.Discard, stream)
+		close(ended)
 	}()
 	select {
 	case <-ended:
