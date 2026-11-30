@@ -160,7 +160,7 @@
     renumber();renderDeleted();
     if(keep&&rows.get(keep)&&offset!==null)focusBlock(keep,offset);
   }
-  function repaintAll(){blocks.forEach(function(b){paintRow(b,false)});addRow.disabled=!editable();titleEl.contentEditable=editable()?'plaintext-only':'false'}
+  function repaintAll(){blocks.forEach(function(b){paintRow(b,false)});titleEl.contentEditable=editable()?'plaintext-only':'false'}
   function renderDeleted(){
     deletedBox.classList.toggle('hidden',deleted.size===0);
     deletedCount.textContent=deleted.size?'('+deleted.size+')':'';
@@ -401,8 +401,20 @@
     if(row){var text=row.querySelector('.lb-text');if(text&&b.type!=='code'){text.textContent='';decorate(b.text,text)}}
     blurTimer=setTimeout(function(){if(focusId===b.id){focusId=null;sendPresence()}},200);
   });
-  var addRow=el('button','live-add','+ Add a block');addRow.type='button';docEl.appendChild(addRow);
-  addRow.addEventListener('click',function(){if(!editable())return;var last=order.length?order[order.length-1]:null;focusBlock(newBlock(last,'paragraph',''),0)});
+  // An invisible end marker that rows are inserted before. It shows a prompt while the doc is empty.
+  var addRow=el('div','live-end');docEl.appendChild(addRow);
+  // Clicking blank space works like a page: beside a line puts the caret at its end, below the last line starts typing at the end.
+  docEl.addEventListener('mousedown',function(e){
+    if(e.button!==0||!editable()||(e.target!==docEl&&e.target!==addRow))return;
+    e.preventDefault();
+    for(var i=0;i<order.length;i++){
+      var row=rows.get(order[i]);
+      if(row&&row.getBoundingClientRect().bottom>=e.clientY){if(!busyBy(order[i])){focusBlock(order[i],-1);return}break}
+    }
+    var last=order.length?order[order.length-1]:null,b=last&&blocks.get(last);
+    if(b&&b.type==='paragraph'&&b.text===''&&!busyBy(last))focusBlock(last,0);
+    else focusBlock(newBlock(last,'paragraph',''),0);
+  });
 
   titleEl.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();titleEl.blur()}});
   titleEl.addEventListener('blur',function(){
