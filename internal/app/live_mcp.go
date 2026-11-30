@@ -144,7 +144,7 @@ func (s *Server) addLiveMCPTools(server *mcp.Server, user store.User) {
 				return nil, liveDocOutput{}, liveMCPError(err)
 			}
 			if !changes.Reset {
-				out := liveDocOutput{ArtifactID: changes.ArtifactID, Title: changes.Title, State: changes.State, Seq: changes.Seq, URL: s.artifactURL(changes.ArtifactID),
+				out := liveDocOutput{ArtifactID: changes.ArtifactID, Title: changes.Title, State: changes.State, Seq: changes.Seq, LatestVersion: changes.LatestVersion, URL: s.artifactURL(changes.ArtifactID),
 					Partial: true, Blocks: liveBlocksForMCP(changes.Blocks), Deleted: changes.Deleted}
 				return textResult(fmt.Sprintf("%d blocks changed and %d were deleted since seq %d.", len(out.Blocks), len(out.Deleted), in.SinceSeq)), out, nil
 			}

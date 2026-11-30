@@ -352,7 +352,7 @@ All routes are on the management origin behind `requireUser`.
 | `POST /api/v1/live` | `{title, visibility?, blocks?}` | `201` doc |
 | `GET /api/v1/live/{artifact}` | — | doc |
 | `POST /api/v1/live/{artifact}/ops` | `{client_id, ops}` | `{seq, events}` |
-| `GET /api/v1/live/{artifact}/changes?since=N` | — | `{title, state, seq, blocks, deleted, reset}` |
+| `GET /api/v1/live/{artifact}/changes?since=N` | — | `{title, state, seq, latest_version, blocks, deleted, reset}` |
 | `GET /api/v1/live/{artifact}/events?since=N` | — | SSE stream |
 | `POST /api/v1/live/{artifact}/presence` | `{client_id, block_id?, focus?, leave?}` | `{leased}` |
 | `POST /api/v1/live/{artifact}/snapshot` | `{finish: bool}` | `{version, state}` |
