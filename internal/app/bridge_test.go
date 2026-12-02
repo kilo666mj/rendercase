@@ -168,6 +168,18 @@ func TestContentInjectsBridgeOnlyForCommentTicketsIntegration(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Body.String() != script {
 		t.Fatalf("script was modified: %q", rec.Body.String())
 	}
+	rec = get(commentSubject, "index.html", map[string]string{"Sec-Fetch-Dest": "iframe"})
+	if rec.Code != http.StatusOK || rec.Body.String() != wantInjected {
+		t.Fatalf("framed load: %d", rec.Code)
+	}
+	rec = get(shareSubject, "app.js", map[string]string{"Sec-Fetch-Dest": "script"})
+	if rec.Code != http.StatusOK || rec.Body.String() != script {
+		t.Fatalf("subresource load: %d", rec.Code)
+	}
+	rec = get(shareSubject, "index.html", map[string]string{"Sec-Fetch-Dest": "document"})
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Hello") {
+		t.Fatalf("top-level load: %d %q", rec.Code, rec.Body.String())
+	}
 	rec = get(contentTicketSubject(id, 2, true), "index.html", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("ticket for another version: %d", rec.Code)

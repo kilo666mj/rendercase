@@ -67,6 +67,35 @@ func TestViewerShowsSharingControlsOnlyToOwner(t *testing.T) {
 	}
 }
 
+func TestViewerFrameSandboxBlocksEscapes(t *testing.T) {
+	tpl, err := template.ParseFS(webFS, "web/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rendered bytes.Buffer
+	if err := tpl.ExecuteTemplate(&rendered, "viewer", map[string]any{"Version": store.Version{ArtifactID: "a_example", Version: 1}, "Artifact": store.Artifact{}, "ContentSource": "https://content.example/t/ticket/a_example/1/index.html"}); err != nil {
+		t.Fatal(err)
+	}
+	// No allow-top-navigation*, allow-popups* or allow-same-origin: the frame cannot move the viewer, open windows, or reach the content origin's storage.
+	if !strings.Contains(rendered.String(), `sandbox="allow-scripts allow-forms allow-downloads" referrerpolicy="no-referrer"`) {
+		t.Fatalf("viewer iframe sandbox changed:\n%s", rendered.String())
+	}
+}
+
+func TestContentRefusesTopLevelDocumentLoads(t *testing.T) {
+	s := &Server{cfg: config.Config{
+		PublicURL:  mustParseURL(t, "https://rendercase.example/"),
+		ContentURL: mustParseURL(t, "https://content.rendercase.example/"),
+	}, mcp: http.NotFoundHandler()}
+	req := httptest.NewRequest(http.MethodGet, "https://content.rendercase.example/t/ticket/a_example/1/index.html", nil)
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("top-level content load: %d", rec.Code)
+	}
+}
+
 func TestTemplatesIncludeFavicon(t *testing.T) {
 	tpl, err := template.ParseFS(webFS, "web/*.html")
 	if err != nil {
@@ -328,7 +357,11 @@ func TestManagementHostSetsStrictSecurityHeaders(t *testing.T) {
 	response := httptest.NewRecorder()
 	s.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "https://rendercase.example/healthz", nil))
 	csp := response.Header().Get("Content-Security-Policy")
-	for _, wanted := range []string{"script-src 'self'", "style-src 'self'", "frame-src https://content.rendercase.example"} {
+	// frame-src must name only the content origin: it is what blocks an artifact navigating its frame to another host.
+	if !strings.HasSuffix(csp, "; frame-src https://content.rendercase.example") {
+		t.Errorf("management CSP %q must end with frame-src naming only the content origin", csp)
+	}
+	for _, wanted := range []string{"script-src 'self'", "style-src 'self'"} {
 		if !strings.Contains(csp, wanted) {
 			t.Errorf("management CSP %q missing %q", csp, wanted)
 		}
