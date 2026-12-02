@@ -67,6 +67,35 @@ func TestViewerShowsSharingControlsOnlyToOwner(t *testing.T) {
 	}
 }
 
+func TestViewerFrameSandboxBlocksEscapes(t *testing.T) {
+	tpl, err := template.ParseFS(webFS, "web/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rendered bytes.Buffer
+	if err := tpl.ExecuteTemplate(&rendered, "viewer", map[string]any{"Version": store.Version{ArtifactID: "a_example", Version: 1}, "Artifact": store.Artifact{}, "ContentSource": "https://content.example/t/ticket/a_example/1/index.html"}); err != nil {
+		t.Fatal(err)
+	}
+	// No allow-top-navigation*, allow-popups* or allow-same-origin: the frame cannot move the viewer, open windows, or reach the content origin's storage.
+	if !strings.Contains(rendered.String(), `sandbox="allow-scripts allow-forms allow-downloads" referrerpolicy="no-referrer"`) {
+		t.Fatalf("viewer iframe sandbox changed:\n%s", rendered.String())
+	}
+}
+
+func TestContentRefusesTopLevelDocumentLoads(t *testing.T) {
+	s := &Server{cfg: config.Config{
+		PublicURL:  mustParseURL(t, "https://rendercase.example/"),
+		ContentURL: mustParseURL(t, "https://content.rendercase.example/"),
+	}, mcp: http.NotFoundHandler()}
+	req := httptest.NewRequest(http.MethodGet, "https://content.rendercase.example/t/ticket/a_example/1/index.html", nil)
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || rec.Header().Get("Vary") != "Sec-Fetch-Dest" {
+		t.Fatalf("top-level content load: %d vary=%q", rec.Code, rec.Header().Get("Vary"))
+	}
+}
+
 func TestTemplatesIncludeFavicon(t *testing.T) {
 	tpl, err := template.ParseFS(webFS, "web/*.html")
 	if err != nil {
@@ -328,7 +357,17 @@ func TestManagementHostSetsStrictSecurityHeaders(t *testing.T) {
 	response := httptest.NewRecorder()
 	s.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "https://rendercase.example/healthz", nil))
 	csp := response.Header().Get("Content-Security-Policy")
-	for _, wanted := range []string{"script-src 'self'", "style-src 'self'", "frame-src https://content.rendercase.example"} {
+	// frame-src must name only the content origin: it is what blocks an artifact navigating its frame to another host.
+	var frameSrc []string
+	for _, directive := range strings.Split(csp, ";") {
+		if fields := strings.Fields(directive); len(fields) > 0 && fields[0] == "frame-src" {
+			frameSrc = append(frameSrc, strings.Join(fields[1:], " "))
+		}
+	}
+	if len(frameSrc) != 1 || frameSrc[0] != "https://content.rendercase.example" {
+		t.Errorf("management CSP %q: frame-src = %q, want exactly the content origin", csp, frameSrc)
+	}
+	for _, wanted := range []string{"script-src 'self'", "style-src 'self'"} {
 		if !strings.Contains(csp, wanted) {
 			t.Errorf("management CSP %q missing %q", csp, wanted)
 		}
