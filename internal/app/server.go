@@ -770,6 +770,7 @@ func (s *Server) adminBranding(w http.ResponseWriter, r *http.Request) {
 func (s *Server) content(w http.ResponseWriter, r *http.Request) {
 	// Content runs only inside the viewer's sandboxed frame, where the viewer's frame-src stops the
 	// artifact navigating itself to another host. Opened top-level it would have no such guard.
+	w.Header().Add("Vary", "Sec-Fetch-Dest") // a cached framed response must not answer a top-level load
 	if r.Header.Get("Sec-Fetch-Dest") == "document" {
 		http.Error(w, "open this artifact from its viewer page", http.StatusForbidden)
 		return

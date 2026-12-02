@@ -91,8 +91,8 @@ func TestContentRefusesTopLevelDocumentLoads(t *testing.T) {
 	req.Header.Set("Sec-Fetch-Dest", "document")
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("top-level content load: %d", rec.Code)
+	if rec.Code != http.StatusForbidden || rec.Header().Get("Vary") != "Sec-Fetch-Dest" {
+		t.Fatalf("top-level content load: %d vary=%q", rec.Code, rec.Header().Get("Vary"))
 	}
 }
 
@@ -358,8 +358,14 @@ func TestManagementHostSetsStrictSecurityHeaders(t *testing.T) {
 	s.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "https://rendercase.example/healthz", nil))
 	csp := response.Header().Get("Content-Security-Policy")
 	// frame-src must name only the content origin: it is what blocks an artifact navigating its frame to another host.
-	if !strings.HasSuffix(csp, "; frame-src https://content.rendercase.example") {
-		t.Errorf("management CSP %q must end with frame-src naming only the content origin", csp)
+	var frameSrc []string
+	for _, directive := range strings.Split(csp, ";") {
+		if fields := strings.Fields(directive); len(fields) > 0 && fields[0] == "frame-src" {
+			frameSrc = append(frameSrc, strings.Join(fields[1:], " "))
+		}
+	}
+	if len(frameSrc) != 1 || frameSrc[0] != "https://content.rendercase.example" {
+		t.Errorf("management CSP %q: frame-src = %q, want exactly the content origin", csp, frameSrc)
 	}
 	for _, wanted := range []string{"script-src 'self'", "style-src 'self'"} {
 		if !strings.Contains(csp, wanted) {

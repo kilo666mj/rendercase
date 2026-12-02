@@ -169,12 +169,12 @@ func TestContentInjectsBridgeOnlyForCommentTicketsIntegration(t *testing.T) {
 		t.Fatalf("script was modified: %q", rec.Body.String())
 	}
 	rec = get(commentSubject, "index.html", map[string]string{"Sec-Fetch-Dest": "iframe"})
-	if rec.Code != http.StatusOK || rec.Body.String() != wantInjected {
-		t.Fatalf("framed load: %d", rec.Code)
+	if rec.Code != http.StatusOK || rec.Body.String() != wantInjected || rec.Header().Get("Vary") != "Sec-Fetch-Dest" {
+		t.Fatalf("framed load: %d vary=%q", rec.Code, rec.Header().Get("Vary"))
 	}
 	rec = get(shareSubject, "app.js", map[string]string{"Sec-Fetch-Dest": "script"})
-	if rec.Code != http.StatusOK || rec.Body.String() != script {
-		t.Fatalf("subresource load: %d", rec.Code)
+	if rec.Code != http.StatusOK || rec.Body.String() != script || rec.Header().Get("Vary") != "Sec-Fetch-Dest" {
+		t.Fatalf("subresource load: %d vary=%q", rec.Code, rec.Header().Get("Vary"))
 	}
 	rec = get(shareSubject, "index.html", map[string]string{"Sec-Fetch-Dest": "document"})
 	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Hello") {
