@@ -9,11 +9,39 @@ Use the smallest visual form that makes the relationship clear:
 
 ## Diagrams
 
-For Mermaid, include a pinned browser module or bundled script and initialize
-it after DOM load. Use a theme matching the page. Put the Mermaid source in a
-`pre.mermaid` element so the standalone artifact remains understandable if
-rendering fails. Accompany each diagram with a concise prose explanation or
-responsibility table; do not make meaning depend only on color or arrow style.
+For Mermaid, bundle a pinned `mermaid.min.js` inside the artifact; the content
+frame blocks every network request, so a CDN script never loads. Use a theme
+matching the page. Put the Mermaid source in a `pre.mermaid` element.
+Accompany each diagram with a concise prose explanation or responsibility
+table; do not make meaning depend only on color or arrow style.
+
+One bad label makes Mermaid replace the whole diagram with a "Syntax error in
+text" graphic. Render each diagram on its own and restore its source when it
+fails, so a mistake costs one readable code block instead:
+
+```html
+<script src="mermaid.min.js"></script>
+<script type="module">
+  mermaid.initialize({ startOnLoad: false, suppressErrorRendering: true });
+  for (const el of document.querySelectorAll('pre.mermaid')) {
+    const source = el.textContent;
+    try { await mermaid.run({ nodes: [el] }); } catch { el.textContent = source; }
+  }
+</script>
+```
+
+Most syntax errors come from label text. Follow these rules:
+
+- Quote every flowchart node and edge label that has anything beyond letters,
+  digits and spaces: `B["prod_sql (REST)"]`, `A -->|"GET /api/query"| B`.
+  Unquoted `( ) { } [ ] / "` break the parser.
+- Inside a quoted label write `#quot;` for a double quote.
+- Never use `end` as a node ID.
+- In sequence diagram messages write `#59;` for a semicolon.
+- Escape `<`, `>` and `&` as HTML entities in the `pre`, except `<br/>` for a
+  line break in a label.
+
+Open the page in a browser before publishing and confirm every diagram drew.
 
 Keep node labels short. Put rationale and caveats outside the diagram. Prefer
 left-to-right flows for pipelines and top-to-bottom flows for hierarchies.
