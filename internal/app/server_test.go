@@ -51,7 +51,7 @@ func TestViewerShowsSharingControlsOnlyToOwner(t *testing.T) {
 	if err := tpl.ExecuteTemplate(&rendered, "viewer", data); err != nil {
 		t.Fatal(err)
 	}
-	for _, wanted := range []string{`stroke="currentColor"`, `fill="var(--accent)"`, `id="share-open"`, `id="share-dialog"`, `data-artifact="a_example"`, `Manage sharing`, `Who can open this artifact?`, `Private — only you`, `All accounts — anyone signed in`, `value="authenticated" selected`, `PUBLIC LINKS · NO ACCOUNT REQUIRED`, `src="/static/viewer.js"`, `src="/static/nav.js"`, `Create a public link`, `Create public link for version 3`} {
+	for _, wanted := range []string{`stroke="currentColor"`, `fill="var(--accent)"`, `id="share-open"`, `id="share-dialog"`, `data-artifact="a_example"`, `Manage sharing`, `Who can open this artifact?`, `Private — only you`, `All accounts — anyone signed in`, `value="authenticated" selected`, `Anyone with the link can open it without signing in.`, `src="/static/viewer.js"`, `src="/static/nav.js"`, `Create a public link`, `Create public link for version 3`} {
 		if !strings.Contains(rendered.String(), wanted) {
 			t.Errorf("owner viewer missing %q", wanted)
 		}
@@ -202,10 +202,46 @@ func TestPrimaryButtonUsesBrandingTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	style := string(css)
-	for _, wanted := range []string{".button{background:var(--accent)", "color:var(--panel)", ".button:hover{background:var(--violet)"} {
+	for _, wanted := range []string{".button{display:inline-block;background:var(--accent)", "color:var(--panel)", ".button:hover{background:color-mix(in srgb,var(--accent)"} {
 		if !strings.Contains(style, wanted) {
 			t.Errorf("button style missing %q", wanted)
 		}
+	}
+	// Colors that ignore the instance theme, and decorative gradients or glows, stay out of the shell.
+	for _, unwanted := range []string{"gradient(", "rgba(139,92,246", "text-shadow", ".button:hover{background:var(--violet)"} {
+		if strings.Contains(style, unwanted) {
+			t.Errorf("style contains decoration %q", unwanted)
+		}
+	}
+}
+
+func TestHeroOmitsEmptyBrandingText(t *testing.T) {
+	tpl := template.Must(template.ParseFS(webFS, "web/*.html"))
+	render := func(b store.Branding) string {
+		t.Helper()
+		var rendered bytes.Buffer
+		if err := tpl.ExecuteTemplate(&rendered, "login", map[string]any{"Branding": b}); err != nil {
+			t.Fatal(err)
+		}
+		return rendered.String()
+	}
+	plain := render(store.Branding{SiteName: "Rendercase", HeroDescription: "A self-hosted place to publish and review interactive web artifacts."})
+	for _, unwanted := range []string{"<h1>", "<small>", `class="eyebrow"`} {
+		if strings.Contains(plain, unwanted) {
+			t.Errorf("login with empty hero text renders %q", unwanted)
+		}
+	}
+	if !strings.Contains(plain, "<p>A self-hosted place to publish and review interactive web artifacts.</p>") {
+		t.Error("login missing hero description")
+	}
+	custom := render(store.Branding{SiteName: "Acme", Tagline: "Team artifacts", HeroTitle: "Make it tangible.", HeroHighlight: "Keep it yours."})
+	for _, wanted := range []string{"<small>Team artifacts</small>", "<h1>Make it tangible. <span>Keep it yours.</span></h1>"} {
+		if !strings.Contains(custom, wanted) {
+			t.Errorf("login missing configured branding %q", wanted)
+		}
+	}
+	if strings.Contains(custom, "<p></p>") || strings.Count(custom, "Team artifacts") != 1 {
+		t.Error("login renders an empty description or repeats the tagline")
 	}
 }
 

@@ -189,8 +189,8 @@ INSERT INTO instance_branding (
     singleton,site_name,tagline,hero_title,hero_highlight,hero_description,
     background_color,panel_color,text_color,muted_color,primary_color,accent_color
 ) VALUES (
-    true,'Rendercase','Self-hosted artifacts','Make it tangible.','Keep it yours.',
-    'Interactive artifacts published by you and your tools, hosted entirely on your infrastructure.',
+    true,'Rendercase','','','',
+    'A self-hosted place to publish and review interactive web artifacts.',
     '#03060f','#0a0f1d','#e8f3ff','#8292a8','#2dd4bf','#a78bfa'
 ) ON CONFLICT (singleton) DO NOTHING;
 
